@@ -125,9 +125,9 @@
                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span> Generated Card Result
                     </span>
                     <div class="flex items-center gap-2">
-                        <!-- Download PNG Button -->
+                        <!-- Download JPG Button -->
                         <button id="downloadBtn" onclick="downloadCanvasCard()" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors flex items-center gap-1.5 shadow-md">
-                            <i class="fa-solid fa-download"></i> PNG
+                            <i class="fa-solid fa-download"></i> JPG
                         </button>
                         <!-- Download PDF Button -->
                         <button id="downloadPdfBtn" onclick="downloadPdfCard()" class="hidden bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors flex items-center gap-1.5 shadow-md">
@@ -247,6 +247,8 @@
         const DEFAULT_BG_PATH = 'Alumni Reunion 2026.png';
         const VENUE_TEXT = 'VENUE : SCHOOL PREMISES';
         let userPhotoObj = null;
+        const MAX_CARD_WIDTH = 1600;   // card-er output width (px)
+        const MAX_PHOTO_SIDE = 1600;   // upload kora photo-r max size (px)
 
         function saveInputs() {
             localStorage.setItem('alumni_name', document.getElementById('inputName').value);
@@ -318,30 +320,44 @@
             }
         });
 
+        // Phone-er boro photo age choto kore neoa hobe
         function handlePhotoSelect(event) {
             const file = event.target.files[0];
-            if (file) {
-                document.getElementById('uploadPhotoLabel').innerText = file.name;
-                const reader = new FileReader();
-                reader.onload = function(e) {
-                    const base64Img = e.target.result;
-                    localStorage.setItem('alumni_photo', base64Img);
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            const original = new Image();
 
-                    const img = new Image();
-                    img.onload = function() {
-                        userPhotoObj = img;
-                        const previewImg = document.getElementById('userPhotoPreview');
-                        previewImg.src = base64Img;
-                        document.getElementById('previewContainer').classList.remove('hidden');
-                        document.getElementById('uploadPlaceholder').style.display = 'none';
-                        
-                        resetPhotoControls();
-                        resetBorderControls();
-                    };
-                    img.src = base64Img;
+            original.onload = () => {
+                const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(original.width, original.height));
+                const c = document.createElement('canvas');
+                c.width = Math.round(original.width * scale);
+                c.height = Math.round(original.height * scale);
+                const cx = c.getContext('2d');
+                cx.fillStyle = '#ffffff';
+                cx.fillRect(0, 0, c.width, c.height);
+                cx.drawImage(original, 0, 0, c.width, c.height);
+                URL.revokeObjectURL(url);
+
+                const data = c.toDataURL('image/jpeg', 0.9);
+                try { localStorage.setItem('alumni_photo', data); }
+                catch (e) { localStorage.removeItem('alumni_photo'); }
+
+                const img = new Image();
+                img.onload = () => {
+                    userPhotoObj = img;
+                    document.getElementById('userPhotoPreview').src = data;
+                    document.getElementById('previewContainer').classList.remove('hidden');
+                    document.getElementById('uploadPlaceholder').style.display = 'none';
+                    resetPhotoControls();
+                    resetBorderControls();
                 };
-                reader.readAsDataURL(file);
-            }
+                img.src = data;
+            };
+            original.onerror = () => {
+                URL.revokeObjectURL(url);
+                alert('Ei photo-ti open kora jacche na. JPG ba PNG din.');
+            };
+            original.src = url;
         }
 
         function liveUpdateTransform() {
@@ -366,18 +382,48 @@
             triggerAutoGenerate();
         }
 
-        function triggerAutoGenerate() {
-            const nameVal = document.getElementById('inputName').value.trim();
-            const batchVal = document.getElementById('inputBatch').value.trim();
-            const regVal = document.getElementById('inputReg').value.trim();
+        // Background ekbar-i load ebong choto kore cache kora hobe
+        let bgCache = null;
+        let framePending = false;
 
-            if (userPhotoObj && nameVal && batchVal && regVal) {
-                const bgImg = new Image();
-                bgImg.src = DEFAULT_BG_PATH;
-                bgImg.onload = function() {
-                    renderOnCanvas(bgImg, userPhotoObj, nameVal, batchVal, regVal);
-                };
+        function loadBackground() {
+            if (!bgCache) {
+                bgCache = new Promise((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const scale = Math.min(1, MAX_CARD_WIDTH / img.naturalWidth);
+                        const c = document.createElement('canvas');
+                        c.width = Math.round(img.naturalWidth * scale);
+                        c.height = Math.round(img.naturalHeight * scale);
+                        c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, c.width, c.height);
+                        resolve(c);
+                    };
+                    img.onerror = () => { bgCache = null; reject(new Error('Background load hoyni')); };
+                    img.src = DEFAULT_BG_PATH;
+                });
             }
+            return bgCache;
+        }
+
+        // Slider nara-le protibar notun kore image load hobe na
+        function triggerAutoGenerate() {
+            if (framePending) return;
+            framePending = true;
+            requestAnimationFrame(async () => {
+                try {
+                    const name = document.getElementById('inputName').value.trim();
+                    const batch = document.getElementById('inputBatch').value.trim();
+                    const reg = document.getElementById('inputReg').value.trim();
+                    if (userPhotoObj && name && batch && reg) {
+                        const bg = await loadBackground();
+                        renderOnCanvas(bg, userPhotoObj, name, batch, reg);
+                    }
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    framePending = false;
+                }
+            });
         }
 
         function generateCard(e) {
@@ -388,10 +434,10 @@
 
         function renderOnCanvas(bgImg, userImg, name, batch, regNo) {
             const canvas = document.getElementById('cardCanvas');
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-            canvas.width = bgImg.naturalWidth || 1000;
-            canvas.height = bgImg.naturalHeight || 1060;
+            canvas.width = bgImg.width;
+            canvas.height = bgImg.height;
 
             const w = canvas.width;
             const h = canvas.height;
@@ -528,4 +574,4 @@
         }
     </script>
 </body>
-</html>
+</html></html>
