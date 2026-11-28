@@ -247,8 +247,9 @@
         const DEFAULT_BG_PATH = 'Alumni Reunion 2026.png';
         const VENUE_TEXT = 'VENUE : SCHOOL PREMISES';
         let userPhotoObj = null;
-        const MAX_CARD_WIDTH = 1600;   // card-er output width (px)
-        const MAX_PHOTO_SIDE = 1600;   // upload kora photo-r max size (px)
+        const MAX_CARD_WIDTH = 1600;   // screen preview-r width (px)
+        const HD_CARD_WIDTH = 8192;    // download-er max width: 8K (template-er cheye boro hobe na)
+        const MAX_PHOTO_SIDE = 3600;   // upload kora photo-r max size (px)
 
         function saveInputs() {
             localStorage.setItem('alumni_name', document.getElementById('inputName').value);
@@ -484,8 +485,8 @@
 
             // Photo Controller Values (Center Zoom & Position Offset)
             const zoomVal = parseFloat(document.getElementById('zoomRange').value) / 100;
-            const customOffsetX = parseFloat(document.getElementById('posXRange').value) || 0;
-            const customOffsetY = parseFloat(document.getElementById('posYRange').value) || 0;
+            const customOffsetX = (parseFloat(document.getElementById('posXRange').value) || 0) * (w / MAX_CARD_WIDTH);
+            const customOffsetY = (parseFloat(document.getElementById('posYRange').value) || 0) * (w / MAX_CARD_WIDTH);
 
             const imgRatio = userImg.width / userImg.height;
             const frameRatio = photoW / photoH;
@@ -533,45 +534,92 @@
             document.getElementById('downloadPdfBtn').classList.remove('hidden');
         }
 
-        function downloadCanvasCard() {
-            const canvas = document.getElementById('cardCanvas');
-            if (!canvas || canvas.style.display === 'none') {
-                alert("Prothome Card generate korun!");
-                return;
-            }
+        // Download-er shomoy full resolution-e card banano, tarpor preview ager moto
+        function renderHD(maxWidth) {
+            return new Promise((resolve, reject) => {
+                const bg = new Image();
+                bg.onload = () => {
+                    try {
+                        const scale = Math.min(1, maxWidth / bg.naturalWidth);
+                        const big = document.createElement('canvas');
+                        big.width = Math.round(bg.naturalWidth * scale);
+                        big.height = Math.round(bg.naturalHeight * scale);
+                        big.getContext('2d', { willReadFrequently: true }).drawImage(bg, 0, 0, big.width, big.height);
 
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-            const link = document.createElement('a');
-            const nameVal = document.getElementById('inputName').value.trim() || 'Alumni';
-            link.download = `Alumni_Card_${nameVal.replace(/\s+/g, '_')}.jpg`;
-            link.href = dataUrl;
-            link.click();
+                        const val = id => document.getElementById(id).value.trim();
+                        renderOnCanvas(big, userPhotoObj, val('inputName'), val('inputBatch'), val('inputReg'));
+
+                        const canvas = document.getElementById('cardCanvas');
+                        const data = canvas.toDataURL('image/jpeg', 0.95);
+                        const size = { data, width: canvas.width, height: canvas.height };
+                        if (data.length < 1000) throw new Error('Ei phone eto boro card banate parche na');
+                        triggerAutoGenerate();
+                        resolve(size);
+                    } catch (err) {
+                        triggerAutoGenerate();
+                        reject(err);
+                    }
+                };
+                bg.onerror = () => reject(new Error('Background load hoyni'));
+                bg.src = DEFAULT_BG_PATH;
+            });
         }
 
-        function downloadPdfCard() {
-            const canvas = document.getElementById('cardCanvas');
-            if (!canvas || canvas.style.display === 'none') {
-                alert("Prothome Card generate korun!");
-                return;
+        // 8K na parle choto size-e cheshta korbe ebong janiye debe
+        async function renderBest() {
+            let lastError;
+            for (const width of [HD_CARD_WIDTH, 3840, 2480]) {
+                try {
+                    const card = await renderHD(width);
+                    if (lastError) alert(`8K hoyni, tai ${card.width}x${card.height} size-e download hocche.`);
+                    return card;
+                } catch (err) {
+                    lastError = err;
+                }
             }
+            throw lastError;
+        }
 
-            const { jsPDF } = window.jspdf;
-            const imgData = canvas.toDataURL('image/jpeg', 0.85);
-            
-            const imgWidth = 210;
-            const imgHeight = (canvas.height * imgWidth) / canvas.width;
+        function fileName() {
+            const name = document.getElementById('inputName').value.trim() || 'Alumni';
+            return name.replace(/\s+/g, '_');
+        }
 
-            const pdf = new jsPDF({
-                orientation: imgHeight > imgWidth ? 'portrait' : 'landscape',
-                unit: 'mm',
-                format: [imgWidth, imgHeight]
-            });
+        async function downloadCanvasCard() {
+            if (!userPhotoObj) { alert("Prothome Card generate korun!"); return; }
+            try {
+                const card = await renderBest();
+                const blob = await (await fetch(card.data)).blob();
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `Alumni_Card_${fileName()}.jpg`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+            } catch (err) {
+                alert('Download hoyni: ' + err.message);
+            }
+        }
 
-            pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, imgHeight, '', 'FAST');
-            
-            const nameVal = document.getElementById('inputName').value.trim() || 'Alumni';
-            pdf.save(`Alumni_Registration_Card_${nameVal.replace(/\s+/g, '_')}.pdf`);
+        async function downloadPdfCard() {
+            if (!userPhotoObj) { alert("Prothome Card generate korun!"); return; }
+            try {
+                const card = await renderBest();
+                const { jsPDF } = window.jspdf;
+                const pdfW = 210;
+                const pdfH = (card.height * pdfW) / card.width;
+                const pdf = new jsPDF({
+                    orientation: pdfH > pdfW ? 'portrait' : 'landscape',
+                    unit: 'mm',
+                    format: [pdfW, pdfH]
+                });
+                pdf.addImage(card.data, 'JPEG', 0, 0, pdfW, pdfH, '', 'FAST');
+                pdf.save(`Alumni_Registration_Card_${fileName()}.pdf`);
+            } catch (err) {
+                alert('Download hoyni: ' + err.message);
+            }
         }
     </script>
 </body>
-</html></html>
+</html>
